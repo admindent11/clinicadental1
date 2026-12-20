@@ -1,0 +1,311 @@
+/**
+ * =====================================================================
+ * CONFIGURACIÓN DE LA CLÍNICA (REEMPLAZAR POR CLIENTE)
+ * =====================================================================
+ */
+const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/https://script.google.com/macros/s/AKfycbyOgL8TM4elIhsTO2R_wiDLKCMihBZLeELWaUUCEnnCHlIGMmb4lhqMCCELL_CXRK4a_Q/exec';
+
+// Estado en memoria
+const state = {
+  config: {
+    clinic_name: 'Clínica Dental',
+    clinic_phone: '',
+    timezone: 'America/Mexico_City',
+    slot_interval_min: 30,
+    max_days_ahead: 45
+  },
+  services: [],
+  hours: [],
+  closedDays: [],
+  selectedService: null,
+  selectedDate: '',
+  selectedTime: '',
+  serverDate: ''
+};
+
+// Elementos DOM
+const el = {
+  clinicLogo: document.getElementById('clinicLogo'),
+  clinicName: document.getElementById('clinicName'),
+  clinicAddress: document.getElementById('clinicAddress'),
+  clinicMap: document.getElementById('clinicMap'),
+  tzLabel: document.getElementById('tzLabel'),
+  servicesContainer: document.getElementById('servicesContainer'),
+  dateInput: document.getElementById('dateInput'),
+  dateFeedback: document.getElementById('dateFeedback'),
+  slotsContainer: document.getElementById('slotsContainer'),
+  bookingForm: document.getElementById('bookingForm'),
+  bookingFlow: document.getElementById('bookingFlow'),
+  successView: document.getElementById('successView'),
+  successSummary: document.getElementById('successSummary'),
+  whatsappFallbackBtn: document.getElementById('whatsappFallbackBtn'),
+  newBookingBtn: document.getElementById('newBookingBtn'),
+  formError: document.getElementById('formError'),
+  submitBtn: document.getElementById('submitBtn')
+};
+
+// Utilidades de fecha sin depender del reloj/zona horaria UTC del navegador
+function addDaysToDateStr(dateStr, days) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days, 12, 0, 0));
+  return dt.toISOString().slice(0, 10);
+}
+
+function getDayOfWeekFromDateStr(dateStr) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).getUTCDay(); // 0=Dom .. 6=Sáb
+}
+
+function timeToMinutes(hhmm) {
+  if (!hhmm) return null;
+  const [h, m] = hhmm.split(':').map(Number);
+  return h * 60 + m;
+}
+
+function minutesToTime(totalMin) {
+  const h = String(Math.floor(totalMin / 60)).padStart(2, '0');
+  const m = String(totalMin % 60).padStart(2, '0');
+  return `${h}:${m}`;
+}
+
+function getClosedReason(dateStr) {
+  const mmdd = dateStr.slice(5);
+  return state.closedDays.find(d => d.fecha === dateStr || d.fecha === mmdd)?.motivo || null;
+}
+
+function showDateAlert(msg, type = 'warn') {
+  el.dateFeedback.textContent = msg;
+  el.dateFeedback.className = `alert ${type}`;
+}
+
+function clearDateAlert() {
+  el.dateFeedback.className = 'hidden';
+  el.dateFeedback.textContent = '';
+}
+
+function showFormError(msg) {
+  el.formError.textContent = msg;
+  el.formError.classList.remove('hidden');
+}
+
+function clearFormError() {
+  el.formError.classList.add('hidden');
+  el.formError.textContent = '';
+}
+
+// Carga inicial desde Google Apps Script
+async function loadConfig() {
+  try {
+    const res = await fetch(`${APPS_SCRIPT_URL}?action=config`);
+    const data = await res.json();
+    if (!data.ok) throw new Error('No se pudo leer la configuración');
+
+    state.config = { ...state.config, ...data.config };
+    state.services = data.services || [];
+    state.hours = data.hours || [];
+    state.closedDays = data.closedDays || [];
+    state.serverDate = data.serverDate;
+
+    renderHeader();
+    renderServices();
+    setupDateInput();
+  } catch (err) {
+    el.clinicName.textContent = 'Error de conexión';
+    el.servicesContainer.innerHTML = `<p class="alert error">Verifica que APPS_SCRIPT_URL sea correcta y esté publicada como "Cualquier usuario".</p>`;
+  }
+}
+
+function renderHeader() {
+  const name = state.config.clinic_name || 'Clínica Dental';
+  document.title = `${name} — Agenda tu cita`;
+  el.clinicName.textContent = name;
+  el.clinicLogo.textContent = name.trim().charAt(0).toUpperCase();
+  el.clinicAddress.textContent = state.config.address || '';
+  el.tzLabel.textContent = `Hora: ${state.config.timezone}`;
+
+  if (state.config.map_url) {
+    el.clinicMap.href = state.config.map_url;
+    el.clinicMap.classList.remove('hidden');
+  }
+}
+
+function renderServices() {
+  if (!state.services.length) {
+    el.servicesContainer.innerHTML = '<p class="hint">No hay servicios activos.</p>';
+    return;
+  }
+
+  el.servicesContainer.innerHTML = '';
+  state.services.forEach((svc, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'service-card' + (idx === 0 ? ' selected' : '');
+    btn.innerHTML = `
+      <div class="service-name">${svc.nombre}</div>
+      <div class="service-desc">${svc.descripcion}</div>
+      <div class="service-footer">
+        <span>${svc.duracion_min} min</span>
+        <span>${svc.precio}</span>
+      </div>
+    `;
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.service-card').forEach(c => c.classList.remove('selected'));
+      btn.classList.add('selected');
+      state.selectedService = svc;
+      if (state.selectedDate) renderSlots(state.selectedDate);
+    });
+    el.servicesContainer.appendChild(btn);
+  });
+
+  state.selectedService = state.services[0];
+}
+
+function setupDateInput() {
+  const today = state.serverDate || new Date().toISOString().slice(0, 10);
+  const maxDays = Number(state.config.max_days_ahead) || 45;
+  el.dateInput.min = today;
+  el.dateInput.max = addDaysToDateStr(today, maxDays);
+
+  el.dateInput.addEventListener('change', () => {
+    state.selectedDate = el.dateInput.value;
+    state.selectedTime = '';
+    if (!state.selectedDate) {
+      el.slotsContainer.innerHTML = '<p class="hint">Selecciona una fecha.</p>';
+      clearDateAlert();
+      return;
+    }
+    renderSlots(state.selectedDate);
+  });
+}
+
+function renderSlots(dateStr) {
+  clearDateAlert();
+  el.slotsContainer.innerHTML = '';
+
+  // 1. Verificar días cerrados y feriados recurrentes (MM-DD)
+  const closedReason = getClosedReason(dateStr);
+  if (closedReason) {
+    showDateAlert(`Día no disponible: ${closedReason}. Por favor elige otra fecha.`);
+    return;
+  }
+
+  // 2. Verificar horario laboral según día de la semana
+  const dow = getDayOfWeekFromDateStr(dateStr);
+  const schedule = state.hours.find(h => h.dia_semana === dow);
+  if (!schedule || !schedule.activo || !schedule.hora_inicio || !schedule.hora_fin) {
+    showDateAlert('La clínica no abre este día. Por favor selecciona otro día.');
+    return;
+  }
+
+  const startMin = timeToMinutes(schedule.hora_inicio);
+  const endMin = timeToMinutes(schedule.hora_fin);
+  const breakStart = timeToMinutes(schedule.pausa_inicio);
+  const breakEnd = timeToMinutes(schedule.pausa_fin);
+  const interval = Number(state.config.slot_interval_min) || 30;
+  const duration = state.selectedService ? state.selectedService.duracion_min : 30;
+
+  let count = 0;
+  for (let t = startMin; t + duration <= endMin; t += interval) {
+    // Saltar horario de comida/pausa
+    if (breakStart !== null && breakEnd !== null) {
+      const slotEnd = t + duration;
+      if (t < breakEnd && slotEnd > breakStart) continue;
+    }
+
+    const hhmm = minutesToTime(t);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'slot-btn';
+    btn.textContent = hhmm;
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.slot-btn').forEach(b => b.classList.remove('selected'));
+      btn.classList.add('selected');
+      state.selectedTime = hhmm;
+    });
+    el.slotsContainer.appendChild(btn);
+    count++;
+  }
+
+  if (count === 0) {
+    showDateAlert('No hay bloques horarios disponibles para este servicio en la fecha elegida.');
+  }
+}
+
+// Envío de formulario
+el.bookingForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  clearFormError();
+
+  const patientName = document.getElementById('patientName').value.trim();
+  const patientPhone = document.getElementById('patientPhone').value.replace(/\D/g, '');
+  const notes = document.getElementById('notes').value.trim();
+
+  if (!state.selectedService) return showFormError('Selecciona un servicio.');
+  if (!state.selectedDate) return showFormError('Selecciona una fecha disponible.');
+  if (!state.selectedTime) return showFormError('Selecciona un horario.');
+  if (!patientName || patientPhone.length < 10) return showFormError('Ingresa tu nombre y un teléfono válido de 10 dígitos.');
+
+  el.submitBtn.disabled = true;
+  el.submitBtn.textContent = 'Registrando solicitud...';
+
+  try {
+    // Se usa text/plain para evitar preflight CORS en Google Apps Script
+    const res = await fetch(APPS_SCRIPT_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        patient_name: patientName,
+        patient_phone: patientPhone,
+        service: state.selectedService.nombre,
+        date: state.selectedDate,
+        time: state.selectedTime,
+        notes
+      })
+    });
+
+    const data = await res.json();
+    if (!data.ok) {
+      throw new Error(data.error || 'No se pudo registrar la cita.');
+    }
+
+    // Construir mensaje limpio de WhatsApp (sin tokens ni enlaces internos)
+    const msg =
+      `Hola, me gustaría solicitar una cita en ${state.config.clinic_name}:\n\n` +
+      `• Servicio: ${state.selectedService.nombre}\n` +
+      `• Fecha: ${state.selectedDate}\n` +
+      `• Hora: ${state.selectedTime}\n` +
+      `• Nombre: ${patientName}\n` +
+      (notes ? `• Notas: ${notes}\n` : '') +
+      `• Folio: ${data.id}\n\n` +
+      `Quedo al pendiente de su confirmación. ¡Gracias!`;
+
+    const clinicPhone = String(state.config.clinic_phone || '').replace(/\D/g, '');
+    const waUrl = `https://wa.me/${clinicPhone}?text=${encodeURIComponent(msg)}`;
+
+    // Mostrar estado de éxito
+    el.successSummary.innerHTML =
+      `Tu solicitud (<strong>${data.id}</strong>) para <strong>${state.selectedService.nombre}</strong> ` +
+      `el <strong>${state.selectedDate}</strong> a las <strong>${state.selectedTime}</strong> fue guardada. ` +
+      `La clínica te confirmará por WhatsApp.`;
+    el.whatsappFallbackBtn.href = waUrl;
+    el.bookingFlow.classList.add('hidden');
+    el.successView.classList.remove('hidden');
+
+    // Abrir WhatsApp automáticamente
+    window.open(waUrl, '_blank', 'noopener');
+  } catch (err) {
+    showFormError(err.message);
+  } finally {
+    el.submitBtn.disabled = false;
+    el.submitBtn.textContent = 'Solicitar cita por WhatsApp';
+  }
+});
+
+el.newBookingBtn.addEventListener('click', () => {
+  el.bookingForm.reset();
+  state.selectedTime = '';
+  el.successView.classList.add('hidden');
+  el.bookingFlow.classList.remove('hidden');
+});
+
+loadConfig();

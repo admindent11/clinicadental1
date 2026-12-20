@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Recepción — Gestión de Citas</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="container">
+    <header class="clinic-header" style="margin-bottom: 24px;">
+      <h1>Panel de Recepción</h1>
+      <div class="clinic-meta">
+        <span>Acceso privado de la clínica</span>
+        <button id="logoutBtn" class="btn-secondary hidden" style="padding:4px 10px;">Cerrar sesión</button>
+      </div>
+    </header>
+
+    <!-- Login por Token -->
+    <section id="authCard" class="card" style="max-width: 420px; margin: 0 auto;">
+      <span class="section-label">Autenticación</span>
+      <form id="authForm">
+        <div class="field">
+          <label for="tokenInput">Token de recepción (STAFF_TOKEN)</label>
+          <input type="password" id="tokenInput" placeholder="Ingresa el token secreto" required />
+        </div>
+        <div id="authError" class="alert error hidden"></div>
+        <button type="submit" class="btn-primary">Entrar</button>
+      </form>
+    </section>
+
+    <!-- Dashboard -->
+    <section id="dashboard" class="card hidden">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:10px;">
+        <span class="section-label" style="margin:0;">Solicitudes registradas</span>
+        <button id="refreshBtn" class="btn-secondary">Actualizar</button>
+      </div>
+
+      <div class="tabs">
+        <button type="button" class="tab-btn active" data-tab="PENDIENTE">Pendientes</button>
+        <button type="button" class="tab-btn" data-tab="CONFIRMADA">Confirmadas</button>
+      </div>
+
+      <div id="listContainer">
+        <p class="hint">Cargando citas...</p>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // Reemplaza con la misma URL de Apps Script que usaste en app.js
+    const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/https://script.google.com/macros/s/AKfycbyOgL8TM4elIhsTO2R_wiDLKCMihBZLeELWaUUCEnnCHlIGMmb4lhqMCCELL_CXRK4a_Q/exec';
+    const STORAGE_KEY = 'clinic_staff_token';
+
+    let currentTab = 'PENDIENTE';
+    let appointments = [];
+    let timezone = 'America/Mexico_City';
+
+    const authCard = document.getElementById('authCard');
+    const authForm = document.getElementById('authForm');
+    const tokenInput = document.getElementById('tokenInput');
+    const authError = document.getElementById('authError');
+    const dashboard = document.getElementById('dashboard');
+    const logoutBtn = document.getElementById('logoutBtn');
+    const refreshBtn = document.getElementById('refreshBtn');
+    const listContainer = document.getElementById('listContainer');
+
+    function getToken() {
+      return localStorage.getItem(STORAGE_KEY) || '';
+    }
+
+    async function loadAppointments() {
+      const token = getToken();
+      if (!token) return;
+
+      listContainer.innerHTML = '<p class="hint">Actualizando...</p>';
+      try {
+        const res = await fetch(`${APPS_SCRIPT_URL}?action=list&token=${encodeURIComponent(token)}`);
+        const data = await res.json();
+        if (!data.ok) {
+          throw new Error(data.error || 'Token inválido');
+        }
+
+        appointments = data.appointments || [];
+        timezone = data.timezone || 'America/Mexico_City';
+        authCard.classList.add('hidden');
+        dashboard.classList.remove('hidden');
+        logoutBtn.classList.remove('hidden');
+        renderList();
+      } catch (err) {
+        authError.textContent = err.message;
+        authError.classList.remove('hidden');
+        localStorage.removeItem(STORAGE_KEY);
+        authCard.classList.remove('hidden');
+        dashboard.classList.add('hidden');
+        logoutBtn.classList.add('hidden');
+      }
+    }
+
+    function renderList() {
+      const filtered = appointments.filter(a => a.status === currentTab);
+      if (!filtered.length) {
+        listContainer.innerHTML = `<p class="hint" style="text-align:center; padding:24px 0;">No hay citas en "${currentTab}".</p>`;
+        return;
+      }
+
+      listContainer.innerHTML = '';
+      filtered.forEach(a => {
+        const phone = a.patient_phone.replace(/\D/g, '');
+        const waText = a.status === 'CONFIRMADA'
+          ? `Hola ${a.patient_name}, te recordamos tu cita confirmada para ${a.service} el ${a.date} a las ${a.time}. ¡Te esperamos!`
+          : `Hola ${a.patient_name}, recibimos tu solicitud para ${a.service} el ${a.date} a las ${a.time}. ¿Te gustaría confirmar o reprogramar?`;
+        const waUrl = `https://wa.me/${phone}?text=${encodeURIComponent(waText)}`;
+
+        const div = document.createElement('div');
+        div.className = 'appt-item';
+        div.innerHTML = `
+          <div class="appt-info">
+            <h3>${a.patient_name} <span class="badge ${a.status === 'CONFIRMADA' ? 'confirmed' : 'pending'}">${a.status}</span></h3>
+            <p><strong>${a.date} · ${a.time}</strong> (${timezone}) — ${a.service}</p>
+            <p>Tel: ${phone} ${a.notes ? `· Notas: ${a.notes}` : ''}</p>
+          </div>
+          <div class="appt-actions">
+            ${a.status === 'PENDIENTE'
+              ? `<button class="btn-primary" style="width:auto; padding:10px 14px; font-size:13px;" data-confirm="${a.id}">Confirmar en 1 clic</button>`
+              : ''}
+            <a class="btn-secondary" href="${waUrl}" target="_blank" rel="noopener">WhatsApp</a>
+          </div>
+        `;
+        listContainer.appendChild(div);
+      });
+
+      document.querySelectorAll('[data-confirm]').forEach(btn => {
+        btn.addEventListener('click', () => confirmAppointment(btn.dataset.confirm, btn));
+      });
+    }
+
+    async function confirmAppointment(id, btn) {
+      btn.disabled = true;
+      btn.textContent = 'Confirmando...';
+      try {
+        const url = `${APPS_SCRIPT_URL}?action=confirm&format=json&id=${encodeURIComponent(id)}&token=${encodeURIComponent(getToken())}`;
+        const res = await fetch(url);
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error || 'No se pudo confirmar');
+        await loadAppointments();
+      } catch (err) {
+        alert(err.message);
+        btn.disabled = false;
+        btn.textContent = 'Confirmar en 1 clic';
+      }
+    }
+
+    authForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      authError.classList.add('hidden');
+      localStorage.setItem(STORAGE_KEY, tokenInput.value.trim());
+      loadAppointments();
+    });
+
+    logoutBtn.addEventListener('click', () => {
+      localStorage.removeItem(STORAGE_KEY);
+      appointments = [];
+      dashboard.classList.add('hidden');
+      logoutBtn.classList.add('hidden');
+      authCard.classList.remove('hidden');
+      tokenInput.value = '';
+    });
+
+    refreshBtn.addEventListener('click', loadAppointments);
+
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentTab = btn.dataset.tab;
+        renderList();
+      });
+    });
+
+    if (getToken()) loadAppointments();
+  </script>
+</body>
+</html>

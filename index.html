@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agenda tu cita</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="container">
+    <header class="clinic-header">
+      <div class="logo-mark" id="clinicLogo">C</div>
+      <h1 id="clinicName">Cargando clínica...</h1>
+      <div class="clinic-meta">
+        <span id="clinicAddress"></span>
+        <a id="clinicMap" href="#" target="_blank" rel="noopener" class="hidden">Ver ubicación</a>
+        <span id="tzLabel"></span>
+      </div>
+    </header>
+
+    <section id="bookingFlow">
+      <!-- Paso 1: Servicio -->
+      <div class="card">
+        <span class="section-label">1. Selecciona un servicio</span>
+        <div id="servicesContainer" class="services-grid">
+          <p class="hint">Cargando catálogo de servicios...</p>
+        </div>
+      </div>
+
+      <!-- Paso 2: Fecha y Horario -->
+      <div class="card">
+        <span class="section-label">2. Elige fecha y horario</span>
+        <div class="field">
+          <label for="dateInput">Fecha de la cita</label>
+          <input type="date" id="dateInput" />
+          <div id="dateFeedback" class="hidden"></div>
+        </div>
+        <div class="field">
+          <label>Horarios disponibles</label>
+          <div id="slotsContainer" class="slots-grid">
+            <p class="hint">Selecciona una fecha para ver los horarios disponibles.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Paso 3: Datos del paciente -->
+      <form id="bookingForm" class="card">
+        <span class="section-label">3. Tus datos</span>
+        <div class="grid-2">
+          <div class="field">
+            <label for="patientName">Nombre completo</label>
+            <input type="text" id="patientName" placeholder="Ej. Ana López" required />
+          </div>
+          <div class="field">
+            <label for="patientPhone">Teléfono / WhatsApp (10 dígitos)</label>
+            <input type="tel" id="patientPhone" placeholder="Ej. 5512345678" required />
+          </div>
+        </div>
+        <div class="field">
+          <label for="notes">Motivo o notas (opcional)</label>
+          <textarea id="notes" placeholder="¿Alguna molestia o preferencia en particular?"></textarea>
+        </div>
+
+        <div id="formError" class="alert error hidden"></div>
+        <button type="submit" id="submitBtn" class="btn-primary">
+          Solicitar cita por WhatsApp
+        </button>
+        <p class="hint" style="text-align:center;">
+          Tu solicitud quedará pendiente hasta que recepción la confirme.
+        </p>
+      </form>
+    </section>
+
+    <!-- Estado de éxito -->
+    <section id="successView" class="card success-box hidden">
+      <span class="badge pending">Solicitud registrada</span>
+      <h2 style="margin: 14px 0 8px; font-size: 22px; letter-spacing: -0.02em;">
+        ¡Casi listo!
+      </h2>
+      <p id="successSummary" style="color: var(--text-secondary); font-size: 15px; margin-bottom: 20px;"></p>
+      <a id="whatsappFallbackBtn" href="#" target="_blank" rel="noopener" class="btn-primary" style="display:inline-block; text-decoration:none; max-width:320px;">
+        Abrir WhatsApp
+      </a>
+      <div style="margin-top: 16px;">
+        <button type="button" id="newBookingBtn" class="btn-secondary">Agendar otra cita</button>
+      </div>
+    </section>
+
+    <footer class="footer-note">
+      Todos los horarios se muestran en la hora local de la clínica.
+    </footer>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
