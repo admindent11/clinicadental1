@@ -3,7 +3,7 @@
  * CONFIGURACIÓN DE LA CLÍNICA (REEMPLAZAR POR CLIENTE)
  * =====================================================================
  */
-const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/https://script.google.com/macros/s/AKfycbyOgL8TM4elIhsTO2R_wiDLKCMihBZLeELWaUUCEnnCHlIGMmb4lhqMCCELL_CXRK4a_Q/exec';
+const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyOgL8TM4elIhsTO2R_wiDLKCMihBZLeELWaUUCEnnCHlIGMmb4lhqMCCELL_CXRK4a_Q/exec';
 
 // Estado en memoria
 const state = {
