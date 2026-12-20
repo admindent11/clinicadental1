@@ -12,6 +12,8 @@ const state = {
     clinic_phone: '',
     timezone: 'America/Mexico_City',
     slot_interval_min: 30,
+    buffer_min: 0,
+    min_notice_hours: 2,
     max_days_ahead: 45,
     address: '',
     map_url: ''
@@ -19,10 +21,12 @@ const state = {
   services: [],
   hours: [],
   closedDays: [],
+  busySlots: [],
   selectedService: null,
   selectedDate: '',
   selectedTime: '',
-  serverDate: ''
+  serverDate: '',
+  serverTime: ''
 };
 
 // Elementos DOM
@@ -99,18 +103,15 @@ function extractMapQueryFromUrl(rawUrl) {
   if (!rawUrl) return '';
   const url = String(rawUrl).trim();
 
-  // 1. Coordenadas en URL: @19.4326,-99.1332
   const atCoords = url.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
   if (atCoords) return `${atCoords[1]},${atCoords[2]}`;
 
-  // 2. Parámetro ?q= o &query=
   try {
     const parsed = new URL(url);
     const q = parsed.searchParams.get('q') || parsed.searchParams.get('query');
     if (q) return q;
   } catch (_) {}
 
-  // 3. Ruta /place/Nombre+del+lugar/
   const placeMatch = url.match(/\/maps\/place\/([^/?]+)/);
   if (placeMatch) return decodeURIComponent(placeMatch[1].replace(/\+/g, ' '));
 
@@ -134,7 +135,9 @@ async function loadConfig() {
     state.services = data.services || [];
     state.hours = data.hours || [];
     state.closedDays = data.closedDays || [];
+    state.busySlots = data.busySlots || [];
     state.serverDate = data.serverDate;
+    state.serverTime = data.serverTime || '00:00';
 
     renderHeader();
     renderServices();
@@ -181,6 +184,9 @@ function renderServices() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'service-card' + (idx === 0 ? ' selected' : '');
+    const instrHtml = svc.instrucciones
+      ? `<p class="hint" style="margin:8px 0 0; font-size:12px;">💡 ${svc.instrucciones}</p>`
+      : '';
     btn.innerHTML = `
       <div class="service-name">${svc.nombre}</div>
       <div class="service-desc">${svc.descripcion}</div>
@@ -188,6 +194,7 @@ function renderServices() {
         <span>${svc.duracion_min} min</span>
         <span>${svc.precio}</span>
       </div>
+      ${instrHtml}
     `;
     btn.addEventListener('click', () => {
       document.querySelectorAll('.service-card').forEach(c => c.classList.remove('selected'));
@@ -219,6 +226,16 @@ function setupDateInput() {
   });
 }
 
+function isSlotBusy(dateStr, startMin, durationMin, bufferMin) {
+  const slotEnd = startMin + durationMin + bufferMin;
+  return state.busySlots.some(slot => {
+    if (slot.date !== dateStr) return false;
+    const busyStart = timeToMinutes(slot.time);
+    const busyEnd = busyStart + slot.duration_min + bufferMin;
+    return startMin < busyEnd && slotEnd > busyStart;
+  });
+}
+
 function renderSlots(dateStr) {
   clearDateAlert();
   el.slotsContainer.innerHTML = '';
@@ -241,14 +258,26 @@ function renderSlots(dateStr) {
   const breakStart = timeToMinutes(schedule.pausa_inicio);
   const breakEnd = timeToMinutes(schedule.pausa_fin);
   const interval = Number(state.config.slot_interval_min) || 30;
+  const bufferMin = Number(state.config.buffer_min) || 0;
+  const minNoticeHours = Number(state.config.min_notice_hours) || 0;
   const duration = state.selectedService ? state.selectedService.duracion_min : 30;
+
+  const isToday = dateStr === state.serverDate;
+  const minAllowedToday = isToday ? timeToMinutes(state.serverTime) + minNoticeHours * 60 : -1;
 
   let count = 0;
   for (let t = startMin; t + duration <= endMin; t += interval) {
+    // 1. Anticipación mínima si es hoy
+    if (isToday && t < minAllowedToday) continue;
+
+    // 2. Pausa / horario de comida
     if (breakStart !== null && breakEnd !== null) {
       const slotEnd = t + duration;
       if (t < breakEnd && slotEnd > breakStart) continue;
     }
+
+    // 3. Bloque ya ocupado + buffer de limpieza
+    if (isSlotBusy(dateStr, t, duration, bufferMin)) continue;
 
     const hhmm = minutesToTime(t);
     const btn = document.createElement('button');
@@ -265,7 +294,7 @@ function renderSlots(dateStr) {
   }
 
   if (count === 0) {
-    showDateAlert('No hay bloques horarios disponibles para este servicio en la fecha elegida.');
+    showDateAlert('No hay horarios disponibles para este servicio en la fecha elegida.');
   }
 }
 
@@ -304,6 +333,17 @@ el.bookingForm.addEventListener('submit', async (e) => {
       throw new Error(data.error || 'No se pudo registrar la cita.');
     }
 
+    // Agregar el bloque recién reservado al estado local
+    state.busySlots.push({
+      date: state.selectedDate,
+      time: state.selectedTime,
+      duration_min: state.selectedService.duracion_min
+    });
+
+    const prepLine = state.selectedService.instrucciones
+      ? `• Preparación: ${state.selectedService.instrucciones}\n`
+      : '';
+
     const msg =
       `Hola, me gustaría solicitar una cita en ${state.config.clinic_name}:\n\n` +
       `• Servicio: ${state.selectedService.nombre}\n` +
@@ -311,6 +351,7 @@ el.bookingForm.addEventListener('submit', async (e) => {
       `• Hora: ${state.selectedTime}\n` +
       `• Nombre: ${patientName}\n` +
       (notes ? `• Notas: ${notes}\n` : '') +
+      prepLine +
       `• Folio: ${data.id}\n\n` +
       `Quedo al pendiente de su confirmación. ¡Gracias!`;
 
@@ -320,7 +361,10 @@ el.bookingForm.addEventListener('submit', async (e) => {
     el.successSummary.innerHTML =
       `Tu solicitud (<strong>${data.id}</strong>) para <strong>${state.selectedService.nombre}</strong> ` +
       `el <strong>${state.selectedDate}</strong> a las <strong>${state.selectedTime}</strong> fue guardada. ` +
-      `La clínica te confirmará por WhatsApp.`;
+      `La clínica te confirmará por WhatsApp.` +
+      (state.selectedService.instrucciones
+        ? `<br><br><strong>Indicaciones previas:</strong> ${state.selectedService.instrucciones}`
+        : '');
     el.whatsappFallbackBtn.href = waUrl;
     el.bookingFlow.classList.add('hidden');
     el.successView.classList.remove('hidden');
@@ -339,6 +383,7 @@ el.newBookingBtn.addEventListener('click', () => {
   state.selectedTime = '';
   el.successView.classList.add('hidden');
   el.bookingFlow.classList.remove('hidden');
+  if (state.selectedDate) renderSlots(state.selectedDate);
 });
 
 loadConfig();
