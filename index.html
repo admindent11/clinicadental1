@@ -11,11 +11,6 @@
     <header class="clinic-header">
       <div class="logo-mark" id="clinicLogo">C</div>
       <h1 id="clinicName">Cargando clínica...</h1>
-      <div class="clinic-meta">
-        <span id="clinicAddress"></span>
-        <a id="clinicMap" href="#" target="_blank" rel="noopener" class="hidden">Ver ubicación</a>
-        <span id="tzLabel"></span>
-      </div>
     </header>
 
     <section id="bookingFlow">
@@ -86,8 +81,28 @@
       </div>
     </section>
 
+    <!-- Ubicación al final de la página -->
+    <section id="locationSection" class="card map-card hidden">
+      <span class="section-label">Ubicación de la clínica</span>
+      <div class="map-frame-wrap">
+        <iframe
+          id="clinicMapFrame"
+          loading="lazy"
+          referrerpolicy="no-referrer-when-downgrade"
+          allowfullscreen
+          title="Mapa de ubicación de la clínica">
+        </iframe>
+      </div>
+      <div class="map-link-row">
+        <p id="clinicAddress" class="hint" style="margin:0;"></p>
+        <a id="clinicMap" href="#" target="_blank" rel="noopener" class="btn-secondary">
+          Abrir en Google Maps
+        </a>
+      </div>
+    </section>
+
     <footer class="footer-note">
-      Todos los horarios se muestran en la hora local de la clínica.
+      Clínica dental · Agenda en línea
     </footer>
   </main>
 

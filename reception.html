@@ -48,7 +48,6 @@
   </main>
 
   <script>
-    // Reemplaza con la misma URL de Apps Script que usaste en app.js
     const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyOgL8TM4elIhsTO2R_wiDLKCMihBZLeELWaUUCEnnCHlIGMmb4lhqMCCELL_CXRK4a_Q/exec';
     const STORAGE_KEY = 'clinic_staff_token';
 
@@ -124,6 +123,7 @@
             ${a.status === 'PENDIENTE'
               ? `<button class="btn-primary" style="width:auto; padding:10px 14px; font-size:13px;" data-confirm="${a.id}">Confirmar en 1 clic</button>`
               : ''}
+            <button class="btn-danger" data-cancel="${a.id}">Cancelar y borrar</button>
             <a class="btn-secondary" href="${waUrl}" target="_blank" rel="noopener">WhatsApp</a>
           </div>
         `;
@@ -132,6 +132,10 @@
 
       document.querySelectorAll('[data-confirm]').forEach(btn => {
         btn.addEventListener('click', () => confirmAppointment(btn.dataset.confirm, btn));
+      });
+
+      document.querySelectorAll('[data-cancel]').forEach(btn => {
+        btn.addEventListener('click', () => cancelAppointment(btn.dataset.cancel, btn));
       });
     }
 
@@ -148,6 +152,26 @@
         alert(err.message);
         btn.disabled = false;
         btn.textContent = 'Confirmar en 1 clic';
+      }
+    }
+
+    async function cancelAppointment(id, btn) {
+      const ok = confirm('¿Cancelar esta cita? Se eliminará de Google Sheets y de Google Calendar.');
+      if (!ok) return;
+
+      btn.disabled = true;
+      btn.textContent = 'Eliminando...';
+      try {
+        const url = `${APPS_SCRIPT_URL}?action=cancel&format=json&id=${encodeURIComponent(id)}&token=${encodeURIComponent(getToken())}`;
+        const res = await fetch(url);
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error || 'No se pudo cancelar');
+        if (data.warning) alert(data.warning);
+        await loadAppointments();
+      } catch (err) {
+        alert(err.message);
+        btn.disabled = false;
+        btn.textContent = 'Cancelar y borrar';
       }
     }
 

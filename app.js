@@ -12,7 +12,9 @@ const state = {
     clinic_phone: '',
     timezone: 'America/Mexico_City',
     slot_interval_min: 30,
-    max_days_ahead: 45
+    max_days_ahead: 45,
+    address: '',
+    map_url: ''
   },
   services: [],
   hours: [],
@@ -27,9 +29,10 @@ const state = {
 const el = {
   clinicLogo: document.getElementById('clinicLogo'),
   clinicName: document.getElementById('clinicName'),
+  locationSection: document.getElementById('locationSection'),
+  clinicMapFrame: document.getElementById('clinicMapFrame'),
   clinicAddress: document.getElementById('clinicAddress'),
   clinicMap: document.getElementById('clinicMap'),
-  tzLabel: document.getElementById('tzLabel'),
   servicesContainer: document.getElementById('servicesContainer'),
   dateInput: document.getElementById('dateInput'),
   dateFeedback: document.getElementById('dateFeedback'),
@@ -44,7 +47,6 @@ const el = {
   submitBtn: document.getElementById('submitBtn')
 };
 
-// Utilidades de fecha sin depender del reloj/zona horaria UTC del navegador
 function addDaysToDateStr(dateStr, days) {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + days, 12, 0, 0));
@@ -53,7 +55,7 @@ function addDaysToDateStr(dateStr, days) {
 
 function getDayOfWeekFromDateStr(dateStr) {
   const [y, m, d] = dateStr.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).getUTCDay(); // 0=Dom .. 6=Sáb
+  return new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).getUTCDay();
 }
 
 function timeToMinutes(hhmm) {
@@ -93,7 +95,12 @@ function clearFormError() {
   el.formError.textContent = '';
 }
 
-// Carga inicial desde Google Apps Script
+function buildEmbedMapUrl(config) {
+  const query = (config.address || config.clinic_name || '').trim();
+  if (!query) return '';
+  return `https://www.google.com/maps?q=${encodeURIComponent(query)}&output=embed`;
+}
+
 async function loadConfig() {
   try {
     const res = await fetch(`${APPS_SCRIPT_URL}?action=config`);
@@ -120,12 +127,23 @@ function renderHeader() {
   document.title = `${name} — Agenda tu cita`;
   el.clinicName.textContent = name;
   el.clinicLogo.textContent = name.trim().charAt(0).toUpperCase();
-  el.clinicAddress.textContent = state.config.address || '';
-  el.tzLabel.textContent = `Hora: ${state.config.timezone}`;
 
-  if (state.config.map_url) {
-    el.clinicMap.href = state.config.map_url;
-    el.clinicMap.classList.remove('hidden');
+  const address = (state.config.address || '').trim();
+  const mapUrl = (state.config.map_url || '').trim();
+  const embedUrl = buildEmbedMapUrl(state.config);
+
+  if (address || mapUrl) {
+    el.clinicAddress.textContent = address;
+    if (mapUrl) {
+      el.clinicMap.href = mapUrl;
+      el.clinicMap.classList.remove('hidden');
+    } else {
+      el.clinicMap.classList.add('hidden');
+    }
+    if (embedUrl) {
+      el.clinicMapFrame.src = embedUrl;
+    }
+    el.locationSection.classList.remove('hidden');
   }
 }
 
@@ -182,14 +200,12 @@ function renderSlots(dateStr) {
   clearDateAlert();
   el.slotsContainer.innerHTML = '';
 
-  // 1. Verificar días cerrados y feriados recurrentes (MM-DD)
   const closedReason = getClosedReason(dateStr);
   if (closedReason) {
     showDateAlert(`Día no disponible: ${closedReason}. Por favor elige otra fecha.`);
     return;
   }
 
-  // 2. Verificar horario laboral según día de la semana
   const dow = getDayOfWeekFromDateStr(dateStr);
   const schedule = state.hours.find(h => h.dia_semana === dow);
   if (!schedule || !schedule.activo || !schedule.hora_inicio || !schedule.hora_fin) {
@@ -206,7 +222,6 @@ function renderSlots(dateStr) {
 
   let count = 0;
   for (let t = startMin; t + duration <= endMin; t += interval) {
-    // Saltar horario de comida/pausa
     if (breakStart !== null && breakEnd !== null) {
       const slotEnd = t + duration;
       if (t < breakEnd && slotEnd > breakStart) continue;
@@ -231,7 +246,6 @@ function renderSlots(dateStr) {
   }
 }
 
-// Envío de formulario
 el.bookingForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   clearFormError();
@@ -249,7 +263,6 @@ el.bookingForm.addEventListener('submit', async (e) => {
   el.submitBtn.textContent = 'Registrando solicitud...';
 
   try {
-    // Se usa text/plain para evitar preflight CORS en Google Apps Script
     const res = await fetch(APPS_SCRIPT_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -268,7 +281,6 @@ el.bookingForm.addEventListener('submit', async (e) => {
       throw new Error(data.error || 'No se pudo registrar la cita.');
     }
 
-    // Construir mensaje limpio de WhatsApp (sin tokens ni enlaces internos)
     const msg =
       `Hola, me gustaría solicitar una cita en ${state.config.clinic_name}:\n\n` +
       `• Servicio: ${state.selectedService.nombre}\n` +
@@ -282,7 +294,6 @@ el.bookingForm.addEventListener('submit', async (e) => {
     const clinicPhone = String(state.config.clinic_phone || '').replace(/\D/g, '');
     const waUrl = `https://wa.me/${clinicPhone}?text=${encodeURIComponent(msg)}`;
 
-    // Mostrar estado de éxito
     el.successSummary.innerHTML =
       `Tu solicitud (<strong>${data.id}</strong>) para <strong>${state.selectedService.nombre}</strong> ` +
       `el <strong>${state.selectedDate}</strong> a las <strong>${state.selectedTime}</strong> fue guardada. ` +
@@ -291,7 +302,6 @@ el.bookingForm.addEventListener('submit', async (e) => {
     el.bookingFlow.classList.add('hidden');
     el.successView.classList.remove('hidden');
 
-    // Abrir WhatsApp automáticamente
     window.open(waUrl, '_blank', 'noopener');
   } catch (err) {
     showFormError(err.message);
