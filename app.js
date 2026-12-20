@@ -95,8 +95,31 @@ function clearFormError() {
   el.formError.textContent = '';
 }
 
+function extractMapQueryFromUrl(rawUrl) {
+  if (!rawUrl) return '';
+  const url = String(rawUrl).trim();
+
+  // 1. Coordenadas en URL: @19.4326,-99.1332
+  const atCoords = url.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+  if (atCoords) return `${atCoords[1]},${atCoords[2]}`;
+
+  // 2. Parámetro ?q= o &query=
+  try {
+    const parsed = new URL(url);
+    const q = parsed.searchParams.get('q') || parsed.searchParams.get('query');
+    if (q) return q;
+  } catch (_) {}
+
+  // 3. Ruta /place/Nombre+del+lugar/
+  const placeMatch = url.match(/\/maps\/place\/([^/?]+)/);
+  if (placeMatch) return decodeURIComponent(placeMatch[1].replace(/\+/g, ' '));
+
+  return '';
+}
+
 function buildEmbedMapUrl(config) {
-  const query = (config.address || config.clinic_name || '').trim();
+  const mapQuery = extractMapQueryFromUrl(config.map_url);
+  const query = (mapQuery || config.address || config.clinic_name || '').trim();
   if (!query) return '';
   return `https://www.google.com/maps?q=${encodeURIComponent(query)}&output=embed`;
 }
